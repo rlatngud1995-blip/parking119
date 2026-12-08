@@ -4,7 +4,8 @@ import hashlib, html, json, os, shutil, datetime
 import config as C
 from content import (REGIONS, REGION_ORDER, TYPES, TYPE_SERVICE, SERVICES, SERVICE_ORDER,
                      PROCESS, PRICE_FACTORS, HOME_FAQ)
-from local import AREAS, SV, INTRO_TPL, TITLE_DS, TITLE_DISTRICT, BRIDGE_TPL, SUMMARY_TPL, LOCAL_FAQ
+from local import AREAS, SV
+from know import BY_SERVICE, COMMON, REGION_TOPIC
 from guide import DEEP, GUIDES, PHOTO_GUIDE
 from urllib.parse import quote
 
@@ -134,12 +135,6 @@ def works_html(service=None, region=None, district=None, title="시공 사례"):
         f'<figcaption><b>{E(w.get("title",""))}</b>{("<span>"+E(w["desc"])+"</span>") if w.get("desc") else ""}</figcaption></figure>'
         for w in items[:8])
     return f'<section class="sec"><div class="wrap"><h2>{E(title)}</h2><div class="works">{cards}</div></div></section>'
-
-
-def cta_short(text, sub):
-    return (f'<section class="cta"><div class="wrap"><h2>{E(text)}</h2><p>{E(sub)}</p>'
-            f'<div class="cta-btns">{call_btn("시공 문의", "btn btn-call big")}{sms_btn("문자로 사진 보내기", "btn btn-sms big")}</div>'
-            f'<p class="hours">상담 시간 {E(C.HOURS)}</p></div></section>')
 
 
 def cta_html(text):
@@ -387,164 +382,163 @@ def build_region(r):
     svc_table = "".join(
         f'<div class="region"><h3><a href="{p_service(s)}">{E(rg["name"])} {E(SERVICES[s]["name"])}</a></h3>'
         f'{region_chips(r, lambda d, s=s: p_ds(r, d, s))}</div>' for s in SERVICE_ORDER)
-    faq_list = [(f"{rg['name']} 어느 지역까지 시공하나요?",
-                 f"{rg['full']} 전 지역({', '.join(n for _, n, _ in rg['districts'])})을 시공합니다."),
-                HOME_FAQ[0], HOME_FAQ[2]]
+    topic, rq, ra = REGION_TOPIC[r]
+    faq_list = [(rq, ra), (f"{rg['name']} 어느 지역까지 시공하나요?", f"{', '.join(n for _, n, _ in rg['districts'])}입니다.")]
     faq, faq_ld = faq_html(faq_list)
     body = f'''
 {crumb}
 <section class="hero small"><div class="wrap">
-  <p class="eyebrow">{E(rg["full"])} 전 지역</p>
+  <p class="eyebrow">{E(topic)}</p>
   <h1>{E(rg["name"])} 주차라인 도색·주차장 시설물 시공</h1>
   <p class="lead">{E(rg["about"])}</p>
   <div class="hero-btns">{call_btn()}{sms_btn()}</div>
 </div></section>
 <section class="sec"><div class="wrap"><h2>{E(rg["name"])} 시공 서비스</h2>{service_cards(p_service)}</div></section>
-{works_html(title=E(C.BRAND) + " 시공 전·후 사례")}
-<section class="sec alt"><div class="wrap"><h2>{E(rg["name"])} 시·군·구별 시공 안내</h2>{group_html}</div></section>
-<section class="sec"><div class="wrap"><h2>{E(rg["name"])} 서비스별 바로가기</h2>{svc_table}</div></section>
-{process_html()}
+<nav class="sec alt" aria-label="시·군·구별 안내"><div class="wrap"><h2>{E(rg["name"])} 시·군·구별 시공 안내</h2>{group_html}</div></nav>
+<nav class="sec" aria-label="서비스별 안내"><div class="wrap"><h2>{E(rg["name"])} 서비스별 바로가기</h2>{svc_table}</div></nav>
 {faq}
-{cta_html(rg["name"] + " 주차장 시공 상담")}
+<section class="cta"><div class="wrap"><h2>{E(rg["name"])} 상담</h2><div class="cta-btns">{call_btn("시공 문의", "btn btn-call big")}{sms_btn("문자로 사진 보내기", "btn btn-sms big")}</div></div></section>
 '''
-    title = f"{rg['name']} 주차라인 도색·카스토퍼·볼라드 시공 | {C.BRAND}"
-    desc = f"{rg['full']} {len(rg['districts'])}개 시·군·구 주차라인 도색·카스토퍼·볼라드 시공. 상담 {C.PHONE}"
+    name = NAMES["all"][REGION_ORDER.index(r)]
+    title = f"{rg['name']} {name}, {topic} | {C.BRAND}"
+    desc = f"{rg['name']} {', '.join(n for _, n, _ in rg['districts'][:4])} 등 {len(rg['districts'])}곳 주차장 시공 상담. {topic} 안내"
     layout(p_region(r), title, desc, body,
            [crumb_ld, service_ld("주차장 시설물 시공", rg["full"], p_region(r)), faq_ld], "0.8")
 
 
-def _ctx(r, d, dname, t, key):
+# ---- 페이지마다 겹치지 않는 주제 배정
+#   a      : 같은 서비스의 지역끼리 11개를 나눠 씁니다.
+#   b·c·d  : 전체 지역 페이지(지역 × 서비스)가 19개씩을 서로 다른 조합으로 씁니다.
+KEYS = ["all"] + SERVICE_ORDER
+DISTRICT_ORDER = [(r, d) for r in REGION_ORDER for d, _, _ in REGIONS[r]["districts"]]
+
+
+def assign(r, d, k):
+    n = DISTRICT_ORDER.index((r, d))
+    i = n * len(KEYS) + KEYS.index(k)
+    q = 19
+
+    def at(x):
+        return (i % q + (i // q) % q * x + i // (q * q) * x * x) % q
+    own = BY_SERVICE[k]
+    return own[(n + n // len(own)) % len(own)], COMMON["b"][at(1)], COMMON["c"][at(2)], COMMON["d"][at(3)]
+
+
+NAMES = {
+    "all": ["주차장 시설물 시공", "주차장 정비", "주차라인·카스토퍼 시공", "주차장 안전시설물", "주차장 도색·시설물"],
+    "parking-line": ["주차라인 도색", "주차선 도색", "주차선 재도색", "주차구획선 도색", "주차장 라인 도색"],
+    "car-stopper": ["카스토퍼 설치", "카스토퍼 교체", "차량멈춤턱 설치", "주차블럭 설치", "카스토퍼 시공"],
+    "traffic-post": ["차선규제봉 설치", "차선규제봉 교체", "탄력봉 설치", "시선유도봉 설치", "주차장 규제봉 시공"],
+    "bollard": ["볼라드 설치", "볼라드 교체", "차량진입방지봉 설치", "스테인리스 볼라드 설치", "볼라드 시공"],
+}
+DUP_NAMES = {"중구", "동구", "서구", "강서구", "광주시"}
+
+
+def first(text):
+    return text.split(". ")[0].rstrip(".") + "."
+
+
+def build_area(r, d, dname, t, k):
+    """시·군·구 대표 페이지(k="all")와 시·군·구 × 서비스 페이지"""
     rg = REGIONS[r]
-    areas, desc = AREAS[(r, d)]
-    sites = TYPES[t]["sites"]
-    return {"loc": f"{rg['name']} {dname}", "d": dname, "a1": areas[0], "a2": areas[1], "a3": areas[2],
-            "site": pick(key + "site", sites), "site2": pick(key + "site2", [x for x in sites]),
-            "desc": desc, "areas": areas}
+    s = None if k == "all" else k
+    svc = SERVICES[s]["name"] if s else "주차장 시설물 시공"
+    path = p_ds(r, d, s) if s else p_district(r, d)
+    key = path
+    (a1, a2, a3), about = AREAS[(r, d)]
+    loc = f"{rg['name']} {dname}"
+    label = loc if dname in DUP_NAMES else dname
+    m, b, c, e = assign(r, d, k)
+    name = pick(key + "name", NAMES[k])
 
+    crumbs = [("홈", "/"), (rg["name"], p_region(r)), (dname, p_district(r, d))]
+    if s:
+        crumbs.append((svc, path))
+    crumb, crumb_ld = breadcrumb(crumbs)
 
-def _two(key, seq):
-    a = rotate(key, list(seq))
-    return a[0], a[1]
-
-
-def build_district(r, d, dname, t):
-    rg = REGIONS[r]
-    ty = TYPES[t]
-    key = f"{r}/{d}"
-    c = _ctx(r, d, dname, t, key)
-    loc = c["loc"]
-    crumb, crumb_ld = breadcrumb([("홈", "/"), (rg["name"], p_region(r)), (dname, p_district(r, d))])
-    rows = []
-    for i, s in enumerate(SERVICE_ORDER):
-        tip = pick(key + s + "dtip", SV[s]["tips"])
-        area = c["areas"][i % 3]
-        rows.append(f'<li><b><a href="{p_ds(r, d, s)}">{E(dname)} {E(SERVICES[s]["name"])}</a></b>'
-                    f'<span>{E(area)} 등 {E(dname)} {E(pick(key+s, ty["sites"]))} 현장: {E(tip)}</span></li>')
-    near = rotate(key + "near", [(cc, n) for cc, n, _ in rg["districts"] if cc != d])[:8]
-    near_html = "".join(f'<li><a href="{p_district(r, cc)}">{E(n)}</a></li>' for cc, n in near)
-    s1, s2 = _two(key + "fq", SERVICE_ORDER)
-    faq_list = [ty["faq"], pick(key + "f1", SV[s1]["faq_extra"]), pick(key + "f2", SERVICES[s2]["faq"])]
-    faq, faq_ld = faq_html(faq_list, f"{dname} 주차장 시공 자주 묻는 질문")
-    area_chips = "".join(f'<li><span>{E(a)}</span></li>' for a in c["areas"])
-    body = f"""
-{crumb}
-<section class="hero small"><div class="wrap">
-  <p class="eyebrow">{E(rg["full"])} {E(dname)} · {E(" · ".join(c["areas"]))}</p>
-  <h1>{E(loc)} 주차라인 도색·주차장 시설물 시공</h1>
-  <p class="lead">{E(josa(dname, "은는"))} {E(c["desc"])}</p>
-  <div class="hero-btns">{call_btn()}{sms_btn()}</div>
-</div></section>
-<section class="sec"><div class="wrap"><h2>{E(dname)} 시공 서비스</h2>{service_cards(lambda s: p_ds(r, d, s))}</div></section>
-<section class="sec alt"><div class="wrap"><h2>{E(dname)} 현장별 시공 포인트</h2>
-<p class="para">{E(ty["about"].format(d=dname))}</p><ul class="sites">{"".join(rows)}</ul></div></section>
-<section class="sec"><div class="wrap"><h2>{E(dname)} 주요 시공 지역</h2>
-<p class="para">{E(c["a1"])}, {E(c["a2"])}, {E(josa(c["a3"], "을를"))} 비롯한 {E(dname)} 전 지역의 {E(", ".join(ty["sites"]))} 주차장을 시공합니다.</p></div></section>
-{works_html(title=E(C.BRAND) + " 시공 전·후 사례")}
-{faq}
-<section class="sec alt"><div class="wrap"><h2>{E(rg["name"])} 다른 지역</h2><ul class="chips">{near_html}<li><a href="{p_region(r)}">{E(rg["name"])} 전체 보기</a></li></ul></div></section>
-{cta_html(loc + " 시공 상담")}
-"""
-    title = pick(key + "title", TITLE_DISTRICT).format(**c)
-    desc = f"{loc} {c['a1']}·{c['a2']}·{c['a3']} 주차라인 도색·카스토퍼·볼라드 시공. 상담 {C.PHONE}"
-    layout(p_district(r, d), title, desc, body,
-           [crumb_ld, service_ld("주차장 시설물 시공", f"{rg['full']} {dname}", p_district(r, d)), faq_ld], "0.7")
-
-
-def build_ds(r, d, dname, t, s):
-    rg = REGIONS[r]
-    sv = SERVICES[s]
-    sx = SV[s]
-    ty = TYPES[t]
-    key = f"{r}/{d}/{s}"
-    c = _ctx(r, d, dname, t, key)
-    loc = c["loc"]
-    c.update(svc=sv["name"], svc_obj=josa(sv["name"], "을를"), svc_topic=josa(sv["name"], "은는"),
-             short=sv["short"], need=sx["need"], alt=sx["alt"], aka2=sx["aka2"])
-    crumb, crumb_ld = breadcrumb([("홈", "/"), (rg["name"], p_region(r)), (dname, p_district(r, d)),
-                                  (sv["name"], p_ds(r, d, s))])
-    intro = pick(key + "intro", INTRO_TPL).format(**c)
-    tip1, tip2 = _two(key + "tips", sx["tips"])
-    items_pool = sv["items"] + sx["items_extra"]
-    items = "".join(f'<li><b>{E(a)}</b><span>{E(b)}</span></li>' for a, b in rotate(key + "i", items_pool)[:3])
-    faq_pool = sv["faq"] + sx["faq_extra"]
-    others = "".join(f'<li><a href="{p_ds(r, d, o)}">{E(dname)} {E(SERVICES[o]["name"])}</a></li>'
-                     for o in SERVICE_ORDER if o != s)
-    near = rotate(key + "n", [(cc, n) for cc, n, _ in rg["districts"] if cc != d])[:5]
-    near_html = "".join(f'<li><a href="{p_ds(r, cc, s)}">{E(n)}</a></li>' for cc, n in near)
-    ts_note = TYPE_SERVICE[t][s]
-    bridge = pick(key + "bridge", BRIDGE_TPL).format(**c)
-    point = (f"{josa(c['d'], '은는')} {c['desc']} {bridge}")
-    para2 = pick(key + "p2", [
-        f"{c['a1']}·{c['a3']} 일대 {c['site']} 주차장도 상태를 먼저 확인합니다. {tip2}",
-        f"{tip2} {c['a3']} 쪽 {c['site']} 현장에서도 같은 기준으로 진행합니다.",
-        f"{ts_note} {c['a1']} 주변 {c['site']} 주차장이라면 특히 그렇습니다.",
-        f"{c['a2']}에서 받은 문의 중에는 {c['site2']} 주차장이 많았습니다. {tip2}",
+    title = pick(key + "title", [
+        f"{label} {name}, {m[0]} | {C.BRAND}",
+        f"{label} {name} - {m[0]}·{b[0]}",
+        f"{m[0]} | {label} {name}",
+        f"{label} {a1} {name}: {b[0]}",
+        f"{label} {name}, {b[0]} | {C.BRAND}",
     ])
-    summ = [(k, v.format(**c)) for k, v in rotate(key + "sum", SUMMARY_TPL)[:4]]
-    summ_html = "".join(f"<li><b>{E(k)}</b><span>{E(v)}</span></li>" for k, v in summ)
-    lf = rotate(key + "lf", LOCAL_FAQ)[:2]
-    faq_list = rotate(key + "f", faq_pool)[:2] + [(q.format(**c), a.format(**c)) for q, a in lf]
-    faq, faq_ld = faq_html(faq_list, pick(key + "fqt", [f"{dname} {sv['name']} 자주 묻는 질문", f"{dname} {sv['name']} 문의 전에 많이 묻는 것", f"{c['a1']}·{dname} {sv['name']} Q&A"]))
-    h_point = pick(key + "hp", [f"{dname} {sv['name']} 현장 포인트", f"{dname} 주차장, 이런 점을 먼저 봅니다", f"{c['a1']}·{c['a2']} 현장에서 챙기는 것", f"{dname} {c['site']} 주차장 시공 메모"])
-    h_scope = pick(key + "hs", [f"{dname} {sv['name']} 작업 범위", f"{dname}에서 하는 {sv['name']} 작업", f"{sv['name']} — {dname} 작업 항목"])
-    works = works_html(service=s, title=f"{sv['name']} 시공 전·후 사례") if pick(key + "w", [0, 1]) else ""
-    blocks = [
-        f"""<section class="sec"><div class="wrap">
-  <h2>{E(h_point)}</h2>
-  <p class="para">{E(point)}</p>
-  <p class="para">{E(para2)}</p>
-</div></section>""",
-        f"""<section class="sec alt"><div class="wrap"><h2>{E(dname)} {E(sv["name"])} 한눈에 보기</h2><ul class="factors">{summ_html}</ul></div></section>""",
-        f"""<section class="sec alt"><div class="wrap"><h2>{E(h_scope)}</h2><ul class="items">{items}</ul></div></section>""",
-    ]
-    order = pick(key + "ord", [(0, 1, 2), (1, 0, 2), (0, 2, 1)])
-    main_blocks = "\n".join(blocks[i] for i in order)
-    body = f"""
-{crumb}
-<section class="hero small"><div class="wrap">
-  <p class="eyebrow">{E(rg["full"])} {E(dname)} · {E(sx["aka2"])}</p>
-  <h1>{E(loc)} {E(sv["name"])}</h1>
-  <p class="lead">{E(intro)}</p>
-  <div class="hero-btns">{call_btn()}{sms_btn()}</div>
-</div></section>
-{main_blocks}
-{works}
-<section class="sec"><div class="wrap"><h2>{E(dname)} {E(sv["name"])} 견적 문의</h2>
-<p class="para">{E(pick(key + "q", [f"{c['a1']}, {c['a2']}, {c['a3']} 어디든 현장 위치와 규모, 사진을 보내주시면 작업 방법과 견적을 안내해 드립니다.", f"{c['site']} 주차장 사진 3장이면 대략적인 견적이 나옵니다. {dname} 어디든 같은 기준으로 안내합니다.", f"{c['a2']} 근처라면 인근 현장 일정과 묶어 날짜를 더 빨리 잡을 수 있습니다. 주차면 수나 설치 수량을 함께 알려 주세요."]))} 진행 절차와 견적 기준은 <a href="{p_service(s)}">{E(sv["name"])} 안내</a>에서 볼 수 있습니다.</p></div></section>
-{faq}
-<section class="sec alt"><div class="wrap"><h2>{E(dname)} 함께 많이 하는 작업</h2><ul class="chips">{others}</ul>
-<h2 class="mt">{E(rg["name"])} 다른 지역 {E(sv["name"])}</h2><ul class="chips">{near_html}</ul></div></section>
-{cta_short(f"{loc} {sv['name']} 상담", pick(key + "cta", [f"주차장 전체, 바닥, 기존 시설물 사진을 문자로 보내주시면 {dname} 현장 작업 방법과 예상 견적을 알려드립니다.", f"{c['a1']}·{c['a2']} 어디든 사진 몇 장이면 견적이 나옵니다.", f"{c['site']} 주차장 이용 시간에 맞춰 일정을 잡아 드립니다. 편하게 문의 주세요."]))}
-"""
-    title = pick(key + "title", TITLE_DS).format(**c)
     desc = pick(key + "desc", [
-        f"{loc} {sv['name']}. {c['a1']}·{c['a2']} {c['site']} 주차장 {sx['alt']}. 상담 {C.PHONE}",
-        f"{c['a1']}·{c['a3']} 등 {dname} {sv['name']} 출장. {c['site']} 주차장 사진 3장으로 견적 안내. {C.PHONE}",
-        f"{dname} {c['site2']} 주차장 {sv['name']}·{sx['alt']}. {c['a2']} 포함 {rg['name']} {dname} 전 지역 시공 {C.PHONE}",
-        f"{rg['full']} {dname} {sv['name']} 전문 {C.BRAND}. {c['a1']} {c['site']} 현장 상담, 사진 견적 {C.PHONE}",
+        f"{loc} {a1}·{a2} {svc} 상담. {first(m[1])}",
+        f"{first(m[1])} {loc} {svc} 안내.",
+        f"{loc} {svc}: {m[0]}, {b[0]}. {a1}·{a2}·{a3} 출장 상담.",
+        f"{a1}에서 {a3}까지 {dname} {svc}. {first(b[1])}",
     ])
-    layout(p_ds(r, d, s), title, desc, body,
-           [crumb_ld, service_ld(sv["name"], f"{rg['full']} {dname}", p_ds(r, d, s)), faq_ld], "0.6")
+    if len(desc) > 80:
+        desc = f"{loc} {svc}: {m[0]}, {b[0]}. {a1}·{a2}·{a3} 출장 상담."
+
+    lead = pick(key + "lead", [
+        f"{a1}, {a2}, {a3}에서 {josa(svc, '을를')} 알아보신다면 ‘{m[0]}’부터 읽어 보세요.",
+        f"{loc} 주차장을 손보기 전에 알아 둘 ‘{m[0]}’, 그리고 ‘{b[0]}’ 이야기입니다.",
+        f"{dname} {a2} 주차장 사진을 보내 주시면 {svc} 방법을 살펴봅니다. 먼저 ‘{m[0]}’ 내용을 확인하세요.",
+        f"‘{b[0]}’ 준비가 되어 있으면 {dname} 공사가 한결 수월합니다. {josa(a1, '과와')} {a3}도 상담합니다.",
+        f"{a1}부터 {a3}까지 {dname} {svc} 문의를 받습니다. 이번 글은 ‘{m[0]}’입니다.",
+        f"{a2} 건물을 관리하신다면 ‘{b[0]}’도 놓치지 마세요. {dname} {svc} 안내를 정리했습니다.",
+    ])
+
+    site = pick(key + "site", TYPES[t]["sites"])
+    lot = site if site.endswith("주차장") else site + " 주차장"
+    local = pick(key + "local", [
+        f"이 가운데 {a1} {lot}이라면 차가 드나드는 시간과 비울 수 있는 칸을 알려 주세요.",
+        f"{a2}나 {a3}처럼 동네마다 건물이 달라 {site}인지 먼저 여쭙니다.".replace(f"{a2}나", josa(a2, ("이나", "나"))),
+        f"{lot}은 {a3} 쪽에서 들어오는 길과 공사 차를 세울 자리도 함께 봅니다.",
+        f"{a1}과 {a2} 어느 쪽이든 {site} 관리자분과 날짜부터 맞춥니다.".replace(f"{a1}과", josa(a1, "과와")),
+        f"{dname} {site} 현장은 바닥 사진과 이용 안내문을 같이 보내 주시면 일정을 짜기 좋습니다.",
+    ])
+    lf = pick(key + "lf", [
+        (f"{a1}에도 출장 오나요?", f"네, {a1}뿐 아니라 {a2}, {a3}도 {dname} 출장 범위입니다."),
+        (f"{a2} 현장은 무엇을 알려 드리면 되나요?", f"{a2} 건물 종류와 칸 수, 원하는 날짜입니다. {dname} 어느 쪽 입구인지도 적어 주세요."),
+        (f"{a3} 일정은 어떻게 잡나요?", f"{a1}, {a2} 쪽 일정과 {a3}까지 이동 시간을 보고 정합니다."),
+        (f"{dname} 소규모 주차장도 되나요?", f"됩니다. {a2} 빌라나 {a3} 상가처럼 칸이 적은 곳은 손볼 곳을 한꺼번에 적어 주세요."),
+        (f"{a1}과 {a3} 두 곳을 같이 맡길 수 있나요?".replace(f"{a1}과", josa(a1, "과와")), f"주소별 사진을 나눠 주시면 {dname} 안에서 이어 할 수 있는지 봅니다."),
+    ])
+    faq, faq_ld = faq_html([c, e, lf], f"{dname} 질문과 답")
+
+    summ = [("출장 지역", f"{loc} {a1}·{a2}·{a3} 외"), ("주제", f"{m[0]}, {b[0]}"), ("질문", f"{c[0]} / {e[0]}")]
+    summ_html = "".join(f"<li><b>{E(x)}</b><span>{E(y)}</span></li>" for x, y in summ)
+    topics = "".join(f'<h2{" class=mt" if n else ""}>{E(x)}</h2><p class="para">{E(y)}</p>' for n, (x, y) in enumerate([m, b]))
+    h_local = pick(key + "hl", [f"{dname} 현장 특징", f"{a1}·{a2} 주차장 환경", f"{a3}까지 {dname} 살펴보기", f"{loc} 방문 참고"])
+
+    # 사진은 실제 작업 종류만 설명합니다 (특정 지역 사진이 아닙니다)
+    photos = [w for w in C.WORKS if w.get("region") == r and w.get("district") == d and (not s or w.get("service") == s)]
+    if not photos:
+        photos = [w for w in C.WORKS if w.get("service") == (s or SERVICE_ORDER[DISTRICT_ORDER.index((r, d)) % 4])][:1]
+    photo_html = "".join(
+        f'<figure class="work"><img src="/images/works/{E(w["file"])}" alt="{E(w["alt"])}" loading="lazy" width="600" height="450"></figure>'
+        for w in photos)
+
+    svc_links = "".join(f'<li><a href="{p_ds(r, d, o)}">{E(dname)} {E(SERVICES[o]["name"])}</a></li>' for o in SERVICE_ORDER if o != s)
+    lst = [(cc, n) for cc, n, _ in rg["districts"]]
+    at = [cc for cc, _ in lst].index(d)
+    near = [lst[(at + n + 1) % len(lst)] for n in range(min(8, len(lst) - 1))]
+    near_html = "".join(f'<li><a href="{p_ds(r, cc, s) if s else p_district(r, cc)}">{E(n)}</a></li>' for cc, n in near)
+    more = (f'<a href="{p_service(s)}">{E(svc)} 작업 방법·비용 기준 보기 →</a>' if s
+            else '<a href="/guide/parking-space-size">주차구획 크기 기준 보기 →</a>')
+    body = f"""
+{crumb}
+<section class="hero small"><div class="wrap">
+  <p class="eyebrow">{E(m[0])}</p>
+  <h1>{E(loc)} {E(svc)}</h1>
+  <p class="lead">{E(lead)}</p>
+  <div class="hero-btns">{call_btn()}{sms_btn()}</div>
+</div></section>
+<section class="sec alt"><div class="wrap"><h2>{E(dname)} 한눈에 보기</h2><ul class="factors">{summ_html}</ul></div></section>
+<section class="sec"><div class="wrap">{topics}<p class="para mt">{more}</p></div></section>
+<section class="sec alt"><div class="wrap"><h2>{E(h_local)}</h2>
+<p class="para">{E(josa(dname, "은는"))} {E(about)}</p><p class="para">{E(local)}</p>
+<div class="works mt">{photo_html}</div></div></section>
+{faq}
+<nav class="sec alt" aria-label="관련 페이지"><div class="wrap"><h2>{E(dname)} 시공 안내</h2><ul class="chips">{svc_links}</ul>
+<h2 class="mt">{E(rg["name"])} 다른 지역</h2><ul class="chips">{near_html}<li><a href="{p_region(r)}">{E(rg["name"])} 전체</a></li></ul></div></nav>
+<section class="cta"><div class="wrap"><h2>{E(dname)} 상담</h2><div class="cta-btns">{call_btn("시공 문의", "btn btn-call big")}{sms_btn("문자로 사진 보내기", "btn btn-sms big")}</div></div></section>
+"""
+    layout(path, title, desc, body,
+           [crumb_ld, service_ld(svc, f"{rg['full']} {dname}", path), faq_ld], "0.6" if s else "0.7")
 
 
 def build_privacy():
@@ -640,6 +634,20 @@ def write_rss():
                 f'<link>{url("/")}</link><description>주차라인 도색·주차장 시설물 시공</description>{items}</channel></rss>\n')
 
 
+def write_llms():
+    """AI 검색이 사이트를 이해하기 쉽게 정리한 요약 파일 (/llms.txt)"""
+    out = [f"# {C.BRAND} ({C.BRAND_EN})", "",
+           "> 서울·경기·인천·충남·충북 주차장 시공 업체. 주차라인 도색, 카스토퍼·차선규제봉·볼라드 설치와 교체를 합니다.", "",
+           f"- 전화·문자: {C.PHONE} (상담 {C.HOURS})", "- 견적 방법: 주차장 전체, 바닥, 기존 시설물 사진 3장을 문자로 전송", "", "## 서비스"]
+    out += [f"- [{SERVICES[s]['name']}]({url(p_service(s))}): {SERVICES[s]['short']}" for s in SERVICE_ORDER]
+    out += ["", "## 기준 자료"] + [f"- [{g['h1']}]({url('/guide/' + k)}): {g['desc']}" for k, g in GUIDES.items()]
+    out += ["", "## 견적이 달라지는 요인"] + [f"- {a}: {b}" for a, b in PRICE_FACTORS]
+    out += ["", "## 자주 묻는 질문"] + [f"- {q} {a}" for s in SERVICE_ORDER for q, a in SERVICES[s]["faq"]]
+    out += ["", "## 시공 지역"] + [f"- [{REGIONS[r]['name']}]({url(p_region(r))}): {', '.join(n for _, n, _ in REGIONS[r]['districts'])}" for r in REGION_ORDER]
+    with open(os.path.join(PUBLIC, "llms.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+
+
 # ------------------------------------------------------------------ main
 def main():
     write_assets()
@@ -650,9 +658,8 @@ def main():
         build_region(r)
     for r in REGION_ORDER:
         for d, dname, t in REGIONS[r]["districts"]:
-            build_district(r, d, dname, t)
-            for s in SERVICE_ORDER:
-                build_ds(r, d, dname, t, s)
+            for k in KEYS:
+                build_area(r, d, dname, t, k)
     for g in GUIDES:
         build_guide(g)
     build_privacy()
@@ -664,6 +671,7 @@ def main():
     with open(os.path.join(REPO, "data", "site.json"), "w", encoding="utf-8") as f:
         json.dump(DATA, f, ensure_ascii=False, separators=(",", ":"))
     write_rss()
+    write_llms()
     print(f"완료: {len(PAGES)}개 페이지 → data/site.json")
 
 
